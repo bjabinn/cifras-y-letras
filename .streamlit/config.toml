@@ -1,0 +1,8 @@
+# Tema inspirado en el plató del programa: azul marino, naranja y dorado
+[theme]
+base = "dark"
+primaryColor = "#F0662B"
+backgroundColor = "#0B2447"
+secondaryBackgroundColor = "#14407A"
+textColor = "#FFFFFF"
+linkColor = "#F2B632"

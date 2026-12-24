@@ -12,7 +12,9 @@ SETS = game.load_sets()
 SECS = 60  # el manual no fija el tiempo del reloj de arena; en modo jóvenes, el doble en letras
 KIND_NAME = {"letras": "La palabra más larga", "cifras": "La cifra exacta"}
 
-st.set_page_config(page_title="Cifras y Letras", page_icon="🔤")
+st.set_page_config(page_title="Cifras y Letras", page_icon="🔤", layout="wide")
+st.markdown("""<style>h1,h1 *{color:#F2B632 !important;letter-spacing:.05em}
+[data-testid=stMetricValue]{color:#F2B632}</style>""", unsafe_allow_html=True)
 
 
 @st.cache_resource
@@ -42,28 +44,28 @@ preposiciones, conjunciones, pronombres y artículos, y verbos en **infinitivo**
 
 
 def timer(secs):
-    st.iframe(f"""<div id=t style="font:700 56px sans-serif;text-align:center"></div><script>
+    st.iframe(f"""<div id=t style="font:700 56px sans-serif;text-align:center;color:#fff"></div><script>
     let s={secs};const e=document.getElementById('t');
     const f=()=>{{e.textContent=s>0?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'¡Tiempo!';
-    e.style.color=s>0?'#222':'#c00';if(s-->0)setTimeout(f,1000)}};f();</script>""", height=90)
+    e.style.color=s>0?'#fff':'#ff6b4a';if(s-->0)setTimeout(f,1000)}};f();</script>""", height=90)
 
 
 def wheel(kind=None):
     """Ruleta de 6 sectores (LETRAS/CIFRAS alternos). Con `kind` gira y se para en un sector de ese tipo."""
     idx = random.choice([i for i in range(6) if (i % 2 == 0) == (kind != "cifras")])
     turn = 360 * 5 + 360 - (idx * 60 + 30) + random.randint(-20, 20) if kind else 0
-    colors = ["#3b6fd8", "#e8892b"] * 3
+    colors = ["#1F78D1", "#E4571E"] * 3
     grad = ",".join(f"{colors[i]} {i * 60}deg {i * 60 + 60}deg" for i in range(6))
     labels = "".join(
-        f'<div style="position:absolute;left:50%;top:50%;transform:rotate({i * 60 + 30}deg) translateY(-92px)">'
-        f'<span style="display:block;transform:translate(-50%,-50%);color:#fff;font:700 14px sans-serif">'
+        f'<div style="position:absolute;left:50%;top:50%;width:0;height:0;transform:rotate({i * 60 + 30}deg) translateY(-86px)">'
+        f'<span style="display:inline-block;white-space:nowrap;transform:translate(-50%,-50%);color:#fff;font:700 14px sans-serif">'
         f'{"LETRAS" if i % 2 == 0 else "CIFRAS"}</span></div>' for i in range(6))
     name = {"letras": "¡LETRAS!", "cifras": "¡CIFRAS!"}.get(kind, "")
     st.iframe(f"""<div style="text-align:center;font-family:sans-serif">
 <div style="position:relative;width:260px;height:260px;margin:18px auto 0">
 <div style="position:absolute;left:50%;top:-14px;margin-left:-12px;z-index:2;border:12px solid transparent;border-top:26px solid #222;border-bottom:0"></div>
 <div id=w style="position:relative;width:260px;height:260px;border-radius:50%;border:4px solid #222;box-sizing:border-box;background:conic-gradient({grad});transition:transform 4.5s cubic-bezier(.12,.7,.15,1)">{labels}</div></div>
-<div id=r style="font:700 34px sans-serif;margin-top:14px;height:44px"></div></div>
+<div id=r style="font:700 34px sans-serif;margin-top:14px;height:44px;color:#F2B632"></div></div>
 <script>setTimeout(()=>{{document.getElementById('w').style.transform='rotate({turn}deg)'}},150);
 setTimeout(()=>{{document.getElementById('r').textContent='{name}'}},4800);</script>""", height=380)
 
@@ -99,11 +101,21 @@ def resolve(g, claimer, pts, msg):
 
 
 def start(names, total, young):
+    for n in names:  # el nombre sirve de clave para acumular el histórico entre partidas
+        q("INSERT OR IGNORE INTO players(name) VALUES(?)", n)
     ids = {n: q("SELECT id FROM players WHERE name=?", n).fetchone()[0] for n in names}
     gid = q("INSERT INTO games(young) VALUES(?)", int(young)).lastrowid
     g = st.session_state.g = dict(players=names, ids=ids, game_id=gid, young=young, anim=0, r=0,
                                   total=total, used=[], scores={n: 0 for n in names},
                                   phase="spin", kind=None, spin=None)
+
+
+def marcador(g):
+    with st.container(border=True):
+        st.subheader("Marcador")
+        for p, s in sorted(g["scores"].items(), key=lambda x: -x[1]):
+            st.metric(("🎙 " if p == g["players"][g["anim"]] else "") + p, s)
+        st.caption("🎙 animador de la ronda")
 
 
 def scoreboard(g):
@@ -198,7 +210,6 @@ def play(g):
             st.write("Mejores palabras posibles: " + ", ".join(game.best_words(g["letters"], DICT)))
         if g["kind"] == "cifras" and g["solution"]:
             st.write(f"Solución posible: `{g['solution']} = {g['target']}`")
-        scoreboard(g)
         last = g["r"] + 1 == g["total"]
         if st.button("Ver resultado final" if last else "Siguiente ronda →"):
             if last:
@@ -214,23 +225,30 @@ def play(g):
         scoreboard(g)
         if st.button("Nueva partida"):
             del st.session_state["g"]
+            del st.session_state["roster"]  # cada partida empieza sin jugadores
             st.rerun()
 
 
 def setup():
+    roster = st.session_state.setdefault("roster", [])
     with st.form("nuevo", clear_on_submit=True):
-        name = st.text_input("Registrar jugador")
-        if st.form_submit_button("Añadir") and name.strip():
-            try:
-                q("INSERT INTO players(name) VALUES(?)", name.strip())
-            except sqlite3.IntegrityError:
-                st.warning("Ese jugador ya existe.")
-    names = [r[0] for r in q("SELECT name FROM players ORDER BY name")]
-    sel = st.multiselect("Jugadores (en orden de mesa)", names, max_selections=6)
+        name = st.text_input("Añadir jugador (en orden de mesa)").strip()
+        if st.form_submit_button("Añadir") and name:
+            if name.lower() in (p.lower() for p in roster):
+                st.warning("Ese jugador ya está en la partida.")
+            elif len(roster) >= 6:
+                st.warning("Máximo 6 jugadores.")
+            else:
+                roster.append(name)
+    if roster:
+        st.write("**Jugadores:** " + ", ".join(roster))
+        if st.button("Quitar al último"):
+            roster.pop()
+            st.rerun()
     total = st.number_input("Rondas (la ruleta decide si cada una es de letras o de cifras)", 5, 9, 5)
     young = st.checkbox("Modo jóvenes (7 letras, doble tiempo, 4 fichas, sin centenas)")
-    if st.button("Empezar partida", disabled=len(sel) < 2):
-        start(sel, total, young)
+    if st.button("Empezar partida", disabled=len(roster) < 2):
+        start(list(roster), total, young)
         st.rerun()
 
 
@@ -256,8 +274,20 @@ st.title("🔤 Cifras y Letras")
 tab_play, tab_stats = st.tabs(["Jugar", "Clasificación e historial"])
 with tab_play:
     if "g" in st.session_state:
-        play(st.session_state.g)
+        main, side = st.columns([3, 1])
+        with main:
+            play(st.session_state.g)
+        with side:
+            marcador(st.session_state.g)
     else:
-        setup()
+        form, info = st.columns(2)
+        with form:
+            setup()
+        with info:
+            st.markdown("""### Cómo se juega
+- La **ruleta** decide en cada ronda si toca **letras** o **cifras**.
+- **Letras:** por turnos se elige consonante o vocal hasta tener 9 letras. Gana quien forme la palabra más larga.
+- **Cifras:** 6 fichas y un número del 101 al 999. Con + − × ÷, cada ficha una vez, hay que llegar a él o acercarse.
+- Cada ronda se comprueba la palabra o el cálculo del que más se ha acercado. Si falla, pasa al siguiente.""")
 with tab_stats:
     stats()

@@ -6,3 +6,4 @@ backgroundColor = "#0B2447"
 secondaryBackgroundColor = "#14407A"
 textColor = "#FFFFFF"
 linkColor = "#F2B632"
+baseFontSize = 20

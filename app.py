@@ -1,3 +1,4 @@
+import html
 import random
 import sqlite3
 from pathlib import Path
@@ -9,6 +10,7 @@ import game
 HERE = Path(__file__).parent
 DICT = st.cache_resource(game.load_dictionary)(HERE / "palabras.txt")  # una palabra por línea; sin archivo, solo se comprueban las letras
 SETS = game.load_sets()
+MAX_NAME = 16  # que quepa en el marcador
 SECS = 60  # el manual no fija el tiempo del reloj de arena; en modo jóvenes, el doble en letras
 KIND_NAME = {"letras": "La palabra más larga", "cifras": "La cifra exacta"}
 
@@ -23,6 +25,10 @@ h1,h1 *{color:#F2B632 !important;letter-spacing:.05em;font-size:2rem;line-height
 h1{padding:0 0 .1rem !important}
 [data-testid=stMetricValue]{color:#F2B632;font-size:2.4rem;line-height:1.1}
 [data-testid=stMetricLabel] p{font-size:1.1rem}
+.score{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;padding:.15rem 0;border-bottom:1px solid rgba(255,255,255,.12)}
+.score span{font-size:1.1rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.score small{opacity:.7;font-size:.8rem}
+.score b{color:#F2B632;font-size:2rem;line-height:1.1}
 .rules{background:rgba(20,64,122,.55);border:1px solid rgba(242,182,50,.45);border-radius:.5rem;padding:.6rem .9rem;font-size:.9rem;line-height:1.4}
 .tiles{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:.6rem;margin:.1rem 0 .3rem;container-type:inline-size}
 .tile{padding:.25em 0;text-align:center;font-size:min(3.6rem,calc(62cqw / var(--n)));font-weight:800;line-height:1.2;
@@ -169,8 +175,9 @@ def reset_game():
 def marcador(g):
     with st.container(border=True):
         st.subheader("Marcador")
-        for p, s in sorted(g["scores"].items(), key=lambda x: -x[1]):
-            st.metric(p + (" · animador" if p == g["players"][g["anim"]] else ""), s)
+        st.markdown("".join(  # el nombre lo escribe el usuario: se escapa antes de meterlo en HTML
+            f'<div class="score"><span>{html.escape(p)}{"<small> · animador</small>" if p == g["players"][g["anim"]] else ""}</span>'
+            f"<b>{s}</b></div>" for p, s in sorted(g["scores"].items(), key=lambda x: -x[1])), unsafe_allow_html=True)
     if g["phase"] != "final":
         with st.popover("Nueva partida"):
             st.write("Se abandona la partida en curso y se borran sus resultados.")
@@ -319,7 +326,7 @@ def play(g):
 def setup():
     roster = st.session_state.setdefault("roster", [])
     with st.form("nuevo", clear_on_submit=True):
-        name = st.text_input("Añadir jugador (en orden de mesa)").strip()
+        name = st.text_input("Añadir jugador (en orden de mesa)", max_chars=MAX_NAME).strip()[:MAX_NAME]
         if st.form_submit_button("Añadir") and name:
             if name.lower() in (p.lower() for p in roster):
                 st.warning("Ese jugador ya está en la partida.")

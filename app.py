@@ -47,6 +47,8 @@ def db():
                                          finished INTEGER DEFAULT 0, young INTEGER);
         CREATE TABLE IF NOT EXISTS results(game_id INTEGER, round_no INTEGER, kind TEXT, player_id INTEGER,
                                            points INTEGER, claim INTEGER, detail TEXT);
+        CREATE TABLE IF NOT EXISTS fallos(game_id INTEGER, round_no INTEGER, kind TEXT, player_id INTEGER,
+                                          intento TEXT, motivo TEXT);
         CREATE TABLE IF NOT EXISTS aceptadas(word TEXT PRIMARY KEY, added TEXT DEFAULT CURRENT_TIMESTAMP);
     """)
     return c
@@ -143,6 +145,13 @@ def resolve(g, claimer, pts, msg):
     g["anim"] = g["players"].index(claimer) if claimer else (g["anim"] + 1) % len(g["players"])
 
 
+def fail(g, who, attempt, reason):
+    """Un jugador falla (palabra o cálculo inválido): queda en el historial de la partida y se pasa al siguiente mejor."""
+    g["failed"].append(who)
+    q("INSERT INTO fallos VALUES(?,?,?,?,?,?)", g["game_id"], g["r"] + 1, g["kind"], g["ids"][who], attempt, reason)
+    g["error"] = f"❌ {who}: {reason} Probad con el siguiente mejor."
+
+
 def accept(g, who, ans, value, pts):
     g["claims"][who] = value
     tried = f" (antes fallaron: {', '.join(g['failed'])})" if g["failed"] else ""
@@ -151,7 +160,7 @@ def accept(g, who, ans, value, pts):
 
 def clear_history():
     """Solo se guarda la partida en curso: el resto del histórico se borra. Las palabras aceptadas se conservan."""
-    for t in ("results", "games", "players"):
+    for t in ("results", "games", "players", "fallos"):
         q(f"DELETE FROM {t}")
 
 
@@ -187,7 +196,10 @@ def marcador(g):
 
 
 def scoreboard(g):
-    st.dataframe({"Jugador": list(g["scores"]), "Puntos": list(g["scores"].values())}, hide_index=True)
+    fails = dict(q("""SELECT p.name, COUNT(*) FROM fallos f JOIN players p ON p.id = f.player_id
+                      WHERE f.game_id = ? GROUP BY p.id""", g["game_id"]).fetchall())
+    st.dataframe({"Jugador": list(g["scores"]), "Puntos": list(g["scores"].values()),
+                  "Fallos": [fails.get(p, 0) for p in g["scores"]]}, hide_index=True)
 
 
 def play(g):
@@ -263,8 +275,7 @@ def play(g):
                     st.rerun()
                 if no.button("Rechazar"):
                     g.pop("dispute")
-                    g["failed"].append(d["who"])
-                    g["error"] = f"❌ {d['who']}: «{d['word']}» rechazada. Probad con el siguiente mejor."
+                    fail(g, d["who"], d["word"], f"«{d['word']}» no está en el diccionario y se ha rechazado.")
                     st.rerun()
                 return
             with st.form("claim"):
@@ -293,8 +304,7 @@ def play(g):
                 if ok:
                     accept(g, who, ans.strip(), value, pts)
                 else:
-                    g["failed"].append(who)
-                    g["error"] = f"❌ {who}: {info} Probad con el siguiente mejor."
+                    fail(g, who, ans.strip(), info)
                 st.rerun()
 
         elif g["phase"] == "result":
@@ -363,6 +373,9 @@ def stats():
                  MAX(r.points) AS Puntos, MAX(r.detail) AS Detalle
                  FROM results r JOIN players p ON p.id = r.player_id
                  WHERE r.game_id = ? GROUP BY r.round_no ORDER BY r.round_no""", g["game_id"])
+        st.subheader("Fallos")
+        table("""SELECT f.round_no AS Ronda, f.kind AS Prueba, p.name AS Jugador, f.intento AS Intento, f.motivo AS Motivo
+                 FROM fallos f JOIN players p ON p.id = f.player_id WHERE f.game_id = ? ORDER BY f.rowid""", g["game_id"])
     else:
         st.info("No hay partida en curso.")
 

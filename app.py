@@ -48,9 +48,28 @@ def timer(secs):
     e.style.color=s>0?'#222':'#c00';if(s-->0)setTimeout(f,1000)}};f();</script>""", height=90)
 
 
+def wheel(kind=None):
+    """Ruleta de 6 sectores (LETRAS/CIFRAS alternos). Con `kind` gira y se para en un sector de ese tipo."""
+    idx = random.choice([i for i in range(6) if (i % 2 == 0) == (kind != "cifras")])
+    turn = 360 * 5 + 360 - (idx * 60 + 30) + random.randint(-20, 20) if kind else 0
+    colors = ["#3b6fd8", "#e8892b"] * 3
+    grad = ",".join(f"{colors[i]} {i * 60}deg {i * 60 + 60}deg" for i in range(6))
+    labels = "".join(
+        f'<div style="position:absolute;left:50%;top:50%;transform:rotate({i * 60 + 30}deg) translateY(-92px)">'
+        f'<span style="display:block;transform:translate(-50%,-50%);color:#fff;font:700 14px sans-serif">'
+        f'{"LETRAS" if i % 2 == 0 else "CIFRAS"}</span></div>' for i in range(6))
+    name = {"letras": "¡LETRAS!", "cifras": "¡CIFRAS!"}.get(kind, "")
+    st.iframe(f"""<div style="text-align:center;font-family:sans-serif">
+<div style="position:relative;width:260px;height:260px;margin:18px auto 0">
+<div style="position:absolute;left:50%;top:-14px;margin-left:-12px;z-index:2;border:12px solid transparent;border-top:26px solid #222;border-bottom:0"></div>
+<div id=w style="position:relative;width:260px;height:260px;border-radius:50%;border:4px solid #222;box-sizing:border-box;background:conic-gradient({grad});transition:transform 4.5s cubic-bezier(.12,.7,.15,1)">{labels}</div></div>
+<div id=r style="font:700 34px sans-serif;margin-top:14px;height:44px"></div></div>
+<script>setTimeout(()=>{{document.getElementById('w').style.transform='rotate({turn}deg)'}},150);
+setTimeout(()=>{{document.getElementById('r').textContent='{name}'}},4800);</script>""", height=380)
+
+
 # ---------- partida ----------
-def new_round(g):
-    kind = g["rounds"][g["r"]]
+def new_round(g, kind):
     g.update(kind=kind, phase="pick" if kind == "letras" else "think", letters=[], claims={}, claimer=None)
     if kind == "cifras":
         if g["young"]:
@@ -79,13 +98,12 @@ def resolve(g, claimer, pts, valid, msg):
     g["anim"] = g["players"].index(claimer) if claimer else (g["anim"] + 1) % len(g["players"])
 
 
-def start(names, series, young):
+def start(names, total, young):
     ids = {n: q("SELECT id FROM players WHERE name=?", n).fetchone()[0] for n in names}
     gid = q("INSERT INTO games(young) VALUES(?)", int(young)).lastrowid
     g = st.session_state.g = dict(players=names, ids=ids, game_id=gid, young=young, anim=0, r=0,
-                                  rounds=["letras", "cifras", "letras"] * series, used=[],
-                                  scores={n: 0 for n in names})
-    new_round(g)
+                                  total=total, used=[], scores={n: 0 for n in names},
+                                  phase="spin", kind=None, spin=None)
 
 
 def scoreboard(g):
@@ -95,7 +113,18 @@ def scoreboard(g):
 def play(g):
     n_letters = 7 if g["young"] else 9
     ordr, kind = order(g), g["kind"]
-    st.caption(f"Ronda {g['r'] + 1} de {len(g['rounds'])} · {KIND_NAME[kind]} · animador: **{g['players'][g['anim']]}**")
+    st.caption(f"Ronda {g['r'] + 1} de {g['total']} · {KIND_NAME.get(kind, 'ruleta')} · animador: **{g['players'][g['anim']]}**")
+
+    if g["phase"] == "spin":
+        wheel(g["spin"])
+        if g["spin"] is None:
+            if st.button("🎡 Girar la ruleta"):
+                g["spin"] = random.choice(["letras", "cifras"])
+                st.rerun()
+        elif st.button("Empezar la ronda →"):
+            new_round(g, g["spin"])
+            st.rerun()
+        return
 
     if kind == "letras" and g["phase"] in ("pick", "think"):
         rules_letras()
@@ -175,14 +204,13 @@ def play(g):
         if g["kind"] == "cifras" and g["solution"]:
             st.write(f"Solución posible: `{g['solution']} = {g['target']}`")
         scoreboard(g)
-        last = g["r"] + 1 == len(g["rounds"])
+        last = g["r"] + 1 == g["total"]
         if st.button("Ver resultado final" if last else "Siguiente ronda →"):
             if last:
                 g["phase"] = "final"
                 q("UPDATE games SET finished=1 WHERE id=?", g["game_id"])
             else:
-                g["r"] += 1
-                new_round(g)
+                g.update(r=g["r"] + 1, phase="spin", kind=None, spin=None)
             st.rerun()
 
     elif g["phase"] == "final":
@@ -204,10 +232,10 @@ def setup():
                 st.warning("Ese jugador ya existe.")
     names = [r[0] for r in q("SELECT name FROM players ORDER BY name")]
     sel = st.multiselect("Jugadores (en orden de mesa)", names, max_selections=6)
-    series = st.number_input("Series (cada una: letras, cifras, letras)", 1, 5, 1)
+    total = st.number_input("Rondas (la ruleta decide si cada una es de letras o de cifras)", 5, 9, 5)
     young = st.checkbox("Modo jóvenes (7 letras, doble tiempo, 4 fichas, sin centenas)")
     if st.button("Empezar partida", disabled=len(sel) < 2):
-        start(sel, series, young)
+        start(sel, total, young)
         st.rerun()
 
 

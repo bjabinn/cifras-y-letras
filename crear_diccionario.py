@@ -61,6 +61,10 @@ def main():
                 words.update(stem + ("AD" if w.endswith("AR") else "ID") + end for end in ("A", "AS"))
     for w, _ in lemmas("ParticipiosIrregulares"):
         words.update({w, w + "S", w[:-1] + "A", w[:-1] + "AS"})
+    extra = SRC.parent / "palabras_extra.txt"  # palabras que faltan en RLA-ES, añadidas a mano
+    if extra.exists():
+        words.update(game.norm(w.strip()) for w in extra.read_text(encoding="utf-8").splitlines()
+                     if w.strip() and not w.startswith("#"))
     words = sorted(w for w in words if 2 <= len(w) <= 9 and w.isalpha())
     Path(__file__).with_name("palabras.txt").write_text("\n".join(words) + "\n", encoding="utf-8")
     print(len(words), "palabras")

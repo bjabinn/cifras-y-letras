@@ -26,6 +26,7 @@ def db():
                                          finished INTEGER DEFAULT 0, young INTEGER);
         CREATE TABLE IF NOT EXISTS results(game_id INTEGER, round_no INTEGER, kind TEXT, player_id INTEGER,
                                            points INTEGER, claim INTEGER, detail TEXT);
+        CREATE TABLE IF NOT EXISTS aceptadas(word TEXT PRIMARY KEY, added TEXT DEFAULT CURRENT_TIMESTAMP);
     """)
     return c
 
@@ -98,6 +99,12 @@ def resolve(g, claimer, pts, msg):
           gained.get(p, 0), g["claims"].get(p), msg if p == claimer else None)
     g["gained"], g["msg"], g["phase"] = gained, msg, "result"
     g["anim"] = g["players"].index(claimer) if claimer else (g["anim"] + 1) % len(g["players"])
+
+
+def accept(g, who, ans, value, pts):
+    g["claims"][who] = value
+    tried = f" (antes fallaron: {', '.join(g['failed'])})" if g["failed"] else ""
+    resolve(g, who, pts, f"✅ {who}: {ans} → {pts} puntos{tried}")
 
 
 def start(names, total, young):
@@ -176,6 +183,21 @@ def play(g):
         if not cands:
             resolve(g, None, 0, "Nadie ha conseguido una solución válida.")
             st.rerun()
+        d = g.get("dispute")
+        if d:  # la palabra cabe en las letras pero no está en el diccionario: el grupo decide
+            st.warning(f"«{d['word']}» no está en el diccionario. ¿Existe en la RAE?")
+            yes, no = st.columns(2)
+            if yes.button("Dar por buena"):
+                q("INSERT OR IGNORE INTO aceptadas(word) VALUES(?)", d["word"])
+                g.pop("dispute")
+                accept(g, d["who"], d["word"], len(d["word"]), len(d["word"]))
+                st.rerun()
+            if no.button("Rechazar"):
+                g.pop("dispute")
+                g["failed"].append(d["who"])
+                g["error"] = f"❌ {d['who']}: «{d['word']}» rechazada. Probad con el siguiente mejor."
+                st.rerun()
+            return
         with st.form("claim"):
             who = st.selectbox("¿Quién se ha acercado más?", cands)
             ans = st.text_input("Su palabra:" if kind == "letras" else "Sus cálculos (p. ej. 10x25+6):")
@@ -186,17 +208,19 @@ def play(g):
             st.rerun()
         if ok_btn:
             if kind == "letras":
-                ok, info = game.check_word(ans, g["letters"], DICT)
-                value = len(game.norm(ans.strip()))
-                pts = value
+                w = game.norm(ans.strip())
+                known = {r[0] for r in q("SELECT word FROM aceptadas")}
+                ok, info = game.check_word(ans, g["letters"], None if w in known else DICT)
+                if not ok and DICT and game.check_word(ans, g["letters"], None)[0]:
+                    g["dispute"] = {"who": who, "word": w}
+                    st.rerun()
+                value = pts = len(w)
             else:
                 ok, info = game.check_expr(ans, g["tiles"])
                 value = info
                 pts = 6 if ok and value == g["target"] else 3
             if ok:
-                g["claims"][who] = value
-                tried = f" (antes fallaron: {', '.join(g['failed'])})" if g["failed"] else ""
-                resolve(g, who, pts, f"✅ {who}: {ans.strip()} → {pts} puntos{tried}")
+                accept(g, who, ans.strip(), value, pts)
             else:
                 g["failed"].append(who)
                 g["error"] = f"❌ {who}: {info} Probad con el siguiente mejor."
@@ -264,6 +288,9 @@ def stats():
              ROUND(1.0*SUM(r.points)/COUNT(DISTINCT r.game_id), 1) AS Media
              FROM results r JOIN players p ON p.id=r.player_id JOIN games g ON g.id=r.game_id
              WHERE g.finished=1 GROUP BY p.id ORDER BY Puntos DESC""")
+    st.subheader("Palabras dadas por buenas")
+    st.caption("Aceptadas a mano porque el diccionario no las tenía. Cópialas a palabras_extra.txt y ejecuta crear_diccionario.py.")
+    table("SELECT word AS Palabra, added AS Fecha FROM aceptadas ORDER BY added DESC")
     st.subheader("Últimas pruebas")
     table("""SELECT r.game_id AS Partida, r.round_no AS Ronda, r.kind AS Prueba, p.name AS Jugador,
              r.points AS Puntos, r.claim AS Declarado, r.detail AS Detalle

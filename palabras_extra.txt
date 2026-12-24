@@ -1,0 +1,2 @@
+# Palabras que faltan en las listas de RLA-ES (una por línea; se normalizan sin tildes). Después: python crear_diccionario.py
+cate

@@ -14,15 +14,21 @@ KIND_NAME = {"letras": "La palabra más larga", "cifras": "La cifra exacta"}
 
 st.set_page_config(page_title="Cifras y Letras", page_icon="🔤", layout="wide")
 st.markdown("""<style>
-.block-container{max-width:none;padding:2rem 3rem 3rem}
-h1,h1 *{color:#F2B632 !important;letter-spacing:.05em}
-[data-testid=stMetricValue]{color:#F2B632;font-size:3rem}
-[data-testid=stMetricLabel] p{font-size:1.15rem}
-.tiles{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:.6rem;margin:.5rem 0 1.2rem;container-type:inline-size}
+.block-container{max-width:none;padding:.5rem 2.5rem 1rem}
+[data-testid=stHeader]{display:none}
+[data-testid=stVerticalBlock]{gap:.5rem}
+[data-testid=stMarkdownContainer] p{margin:0 0 .35rem}
+iframe,[data-testid=stElementContainer]:has(iframe){max-height:calc(100vh - 11.5rem)}
+h1,h1 *{color:#F2B632 !important;letter-spacing:.05em;font-size:2rem;line-height:1.15}
+h1{padding:0 0 .1rem !important}
+[data-testid=stMetricValue]{color:#F2B632;font-size:2.4rem;line-height:1.1}
+[data-testid=stMetricLabel] p{font-size:1.1rem}
+.rules{background:rgba(20,64,122,.55);border:1px solid rgba(242,182,50,.45);border-radius:.5rem;padding:.6rem .9rem;font-size:.9rem;line-height:1.4}
+.tiles{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:.6rem;margin:.1rem 0 .3rem;container-type:inline-size}
 .tile{padding:.25em 0;text-align:center;font-size:min(3.6rem,calc(62cqw / var(--n)));font-weight:800;line-height:1.2;
   background:#14407A;border:3px solid #F2B632;border-radius:.6rem;color:#fff}
 .tile.empty{opacity:.3;border-style:dashed}
-.target{font-size:6rem;font-weight:800;line-height:1;color:#F2B632;margin:.2rem 0 1.2rem}
+.target{font-size:4rem;font-weight:800;line-height:1;color:#F2B632;margin:.1rem 0 .2rem}
 </style>""", unsafe_allow_html=True)
 
 
@@ -47,10 +53,11 @@ def q(sql, *args):
 
 
 def rules_letras():
-    st.info("""**Palabras permitidas:** nombres comunes, adjetivos y adverbios (también en femenino y plural: *casas*, *rápida*), \
-preposiciones, conjunciones, pronombres y artículos, y verbos en **infinitivo** (*comer*) o **participio** (*comido*, *amada*).  
-**No valen:** nombres propios (*Madrid*), abreviaturas, verbos conjugados (*comió*, *hablo*) ni palabras inventadas.  
-**Las palabras se forman con las letras elegidas y no se pueden repetir.** Las tildes no importan; la Ñ sí cuenta.""")
+    st.markdown("""<div class="rules"><b>Valen:</b> nombres, adjetivos, adverbios, preposiciones, conjunciones, pronombres y artículos \
+(con plural y femenino), y verbos en infinitivo (<i>comer</i>) o participio (<i>comido</i>).<br>
+<b>No valen:</b> nombres propios, abreviaturas, verbos conjugados (<i>comió</i>) ni palabras inventadas.<br>
+<b>Las palabras se forman con las letras elegidas y no se pueden repetir.</b> Las tildes no importan; la Ñ sí cuenta.</div>""",
+                unsafe_allow_html=True)
 
 
 def board(g, slots=0):
@@ -66,31 +73,38 @@ def board(g, slots=0):
 
 
 def timer(secs):
-    st.iframe(f"""<style>body{{margin:0;overflow:hidden}}</style><div id=t style="font:800 104px/1.2 sans-serif;text-align:center;color:#fff"></div><script>
+    st.iframe(f"""<style>body{{margin:0;overflow:hidden}}</style><div id=t style="font:800 80px/1.15 sans-serif;text-align:center;color:#fff"></div><script>
     let s={secs};const e=document.getElementById('t');
     const f=()=>{{e.textContent=s>0?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'¡Tiempo!';
-    e.style.color=s>0?'#fff':'#ff6b4a';if(s-->0)setTimeout(f,1000)}};f();</script>""", height=150)
+    e.style.color=s>0?'#fff':'#ff6b4a';if(s-->0)setTimeout(f,1000)}};f();</script>""", height=100)
 
 
-def wheel(kind=None, size=500):
-    """Ruleta de 6 sectores (LETRAS/CIFRAS alternos). Con `kind` gira y se para en un sector de ese tipo."""
-    k = size / 260  # todo el dibujo está pensado para 260 px y se escala
+def wheel(kind=None):
+    """Ruleta de 6 sectores (LETRAS/CIFRAS alternos). Con `kind` gira y se para en un sector de ese tipo.
+    Todo se mide con --s (500 px como mucho; menos si la ventana es baja) para que quepa sin desplazarse."""
     idx = random.choice([i for i in range(6) if (i % 2 == 0) == (kind != "cifras")])
     turn = 360 * 5 + 360 - (idx * 60 + 30) + random.randint(-20, 20) if kind else 0
     colors = ["#1F78D1", "#E4571E"] * 3
     grad = ",".join(f"{colors[i]} {i * 60}deg {i * 60 + 60}deg" for i in range(6))
     labels = "".join(
-        f'<div style="position:absolute;left:50%;top:50%;width:0;height:0;transform:rotate({i * 60 + 30}deg) translateY(-{86 * k:.0f}px)">'
-        f'<span style="display:inline-block;white-space:nowrap;transform:translate(-50%,-50%);color:#fff;font:700 {14 * k:.0f}px sans-serif">'
+        f'<div style="position:absolute;left:50%;top:50%;width:0;height:0;transform:rotate({i * 60 + 30}deg) translateY(calc(var(--s) * -.33))">'
+        f'<span style="display:inline-block;white-space:nowrap;transform:translate(-50%,-50%);color:#fff;font:700 calc(var(--s) * .054) sans-serif">'
         f'{"LETRAS" if i % 2 == 0 else "CIFRAS"}</span></div>' for i in range(6))
-    name = {"letras": "¡LETRAS!", "cifras": "¡CIFRAS!"}.get(kind, "")
-    st.iframe(f"""<div style="text-align:center;font-family:sans-serif">
-<div style="position:relative;width:{size}px;height:{size}px;margin:{26 * k / 1.5:.0f}px auto 0">
-<div style="position:absolute;left:50%;top:-{14 * k:.0f}px;margin-left:-{12 * k:.0f}px;z-index:2;border:{12 * k:.0f}px solid transparent;border-top:{26 * k:.0f}px solid #fff;border-bottom:0"></div>
-<div id=w style="position:relative;width:{size}px;height:{size}px;border-radius:50%;border:{4 * k:.0f}px solid #F2B632;box-sizing:border-box;background:conic-gradient({grad});transition:transform 4.5s cubic-bezier(.12,.7,.15,1)">{labels}</div></div>
-<div id=r style="font:700 {34 * k:.0f}px sans-serif;margin-top:14px;height:{44 * k:.0f}px;color:#F2B632"></div></div>
-<script>setTimeout(()=>{{document.getElementById('w').style.transform='rotate({turn}deg)'}},150);
-setTimeout(()=>{{document.getElementById('r').textContent='{name}'}},4800);</script>""", height=int(size * 1.45))
+    st.iframe(f"""<style>:root{{--s:min(500px,calc(100vh / 1.15))}}body{{margin:0;overflow:hidden}}</style>
+<div style="text-align:center;font-family:sans-serif">
+<div style="position:relative;width:var(--s);height:var(--s);margin:calc(var(--s) * .1) auto 0">
+<div style="position:absolute;left:50%;top:calc(var(--s) * -.05);margin-left:calc(var(--s) * -.046);z-index:2;border:calc(var(--s) * .046) solid transparent;border-top:calc(var(--s) * .1) solid #fff;border-bottom:0"></div>
+<div id=w style="position:relative;width:var(--s);height:var(--s);border-radius:50%;border:calc(var(--s) * .016) solid #F2B632;box-sizing:border-box;background:conic-gradient({grad});transition:transform 4.5s cubic-bezier(.12,.7,.15,1)">{labels}</div></div>
+</div>
+<script>setTimeout(()=>{{document.getElementById('w').style.transform='rotate({turn}deg)'}},150);</script>""", height=575)
+
+
+def spin_result(kind):
+    """El resultado de la ruleta, que aparece cuando termina el giro (la ruleta tarda 4,5 s)."""
+    name = {"letras": "¡LETRAS!", "cifras": "¡CIFRAS!"}[kind]
+    st.iframe(f"""<style>body{{margin:0;overflow:hidden}}</style>
+<div id=r style="font:800 min(44px,16vw)/1.2 sans-serif;color:#F2B632;text-align:center"></div>
+<script>setTimeout(()=>{{document.getElementById('r').textContent='{name}'}},4800);</script>""", height=60)
 
 
 # ---------- partida ----------
@@ -183,13 +197,17 @@ def play(g):
                 if st.button("Girar la ruleta", icon=":material/casino:", type="primary", width="stretch"):
                     g["spin"] = random.choice(["letras", "cifras"])
                     st.rerun()
-            elif st.button("Empezar la ronda →", type="primary", width="stretch"):
-                new_round(g, g["spin"])
-                st.rerun()
+            else:
+                if st.button("Empezar la ronda →", type="primary", width="stretch"):
+                    new_round(g, g["spin"])
+                    st.rerun()
+                spin_result(g["spin"])
         return
 
+    if g["phase"] in ("pick", "think", "claim"):
+        board(g, n_letters if g["phase"] == "pick" else 0)  # a todo el ancho de la columna principal
     if kind == "letras" and g["phase"] in ("pick", "think"):
-        body, rules = st.columns([3, 2])  # las reglas al lado, para que las líneas no sean larguísimas
+        body, rules = st.columns([1, 1])  # reglas al lado de los controles: líneas cortas y sin empujar nada
         with rules:
             rules_letras()
     else:
@@ -197,7 +215,6 @@ def play(g):
 
     with body:
         if g["phase"] == "pick":
-            board(g, n_letters)
             who = ordr[len(g["letters"]) % len(ordr)]
             st.write(f"**{who}**, elige:")
             for col, (kind_, label) in zip(st.columns(2), (("C", "Consonante"), ("V", "Vocal"))):
@@ -209,11 +226,9 @@ def play(g):
 
         elif g["phase"] == "think":
             if kind == "letras":
-                board(g)
                 st.write(f"Forma la palabra más larga ({n_letters} letras como máximo).")
                 secs = SECS * (2 if g["young"] else 1)
             else:
-                board(g)
                 u, d, h = g["dice"]
                 st.caption(f"Dados: rojo (unidades) {u}, verde (decenas) {d}, azul (centenas) {h}")
                 st.write("Suma, resta, multiplica y divide. Cada ficha, una vez como mucho.")
@@ -225,7 +240,6 @@ def play(g):
 
         elif g["phase"] == "claim":
             cands = [p for p in ordr if p not in g["failed"]]
-            board(g)
             if g.get("error"):
                 st.warning(g.pop("error"))
             if not cands:
@@ -247,10 +261,12 @@ def play(g):
                     st.rerun()
                 return
             with st.form("claim"):
-                who = st.selectbox("¿Quién se ha acercado más?", cands)
-                ans = st.text_input("Su palabra:" if kind == "letras" else "Sus cálculos (p. ej. 10x25+6):")
-                ok_btn = st.form_submit_button("Verificar")
-                none_btn = st.form_submit_button("Nadie ha conseguido nada")
+                c_who, c_ans = st.columns([1, 2])
+                who = c_who.selectbox("¿Quién se ha acercado más?", cands)
+                ans = c_ans.text_input("Su palabra:" if kind == "letras" else "Sus cálculos (p. ej. 10x25+6):")
+                c_ok, c_none = st.columns(2)
+                ok_btn = c_ok.form_submit_button("Verificar", type="primary", width="stretch")
+                none_btn = c_none.form_submit_button("Nadie ha conseguido nada", width="stretch")
             if none_btn:
                 resolve(g, None, 0, "Nadie ha conseguido nada.")
                 st.rerun()

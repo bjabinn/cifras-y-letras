@@ -107,7 +107,14 @@ def accept(g, who, ans, value, pts):
     resolve(g, who, pts, f"✅ {who}: {ans} → {pts} puntos{tried}")
 
 
+def clear_history():
+    """Solo se guarda la partida en curso: el resto del histórico se borra. Las palabras aceptadas se conservan."""
+    for t in ("results", "games", "players"):
+        q(f"DELETE FROM {t}")
+
+
 def start(names, total, young):
+    clear_history()
     for n in names:  # el nombre sirve de clave para acumular el histórico entre partidas
         q("INSERT OR IGNORE INTO players(name) VALUES(?)", n)
     ids = {n: q("SELECT id FROM players WHERE name=?", n).fetchone()[0] for n in names}
@@ -117,12 +124,24 @@ def start(names, total, young):
                                   phase="spin", kind=None, spin=None)
 
 
+def reset_game():
+    clear_history()
+    st.session_state.pop("g", None)
+    st.session_state.pop("roster", None)  # cada partida empieza sin jugadores
+
+
 def marcador(g):
     with st.container(border=True):
         st.subheader("Marcador")
         for p, s in sorted(g["scores"].items(), key=lambda x: -x[1]):
             st.metric(("🎙 " if p == g["players"][g["anim"]] else "") + p, s)
         st.caption("🎙 animador de la ronda")
+    if g["phase"] != "final":
+        with st.popover("Nueva partida"):
+            st.write("Se abandona la partida en curso y se borran sus resultados.")
+            if st.button("Sí, abandonar"):
+                reset_game()
+                st.rerun()
 
 
 def scoreboard(g):
@@ -248,8 +267,7 @@ def play(g):
         st.success("🏆 Ganador/es: " + ", ".join(p for p, s in g["scores"].items() if s == top))
         scoreboard(g)
         if st.button("Nueva partida"):
-            del st.session_state["g"]
-            del st.session_state["roster"]  # cada partida empieza sin jugadores
+            reset_game()
             st.rerun()
 
 
@@ -276,29 +294,35 @@ def setup():
         st.rerun()
 
 
-def table(sql):
-    cur = q(sql)
+def table(sql, *args):
+    cur = q(sql, *args)
     cols = [d[0] for d in cur.description]
     st.dataframe([dict(zip(cols, r)) for r in cur.fetchall()], hide_index=True)
 
 
 def stats():
-    st.subheader("Clasificación")
-    table("""SELECT p.name AS Jugador, COUNT(DISTINCT r.game_id) AS Partidas, SUM(r.points) AS Puntos,
-             ROUND(1.0*SUM(r.points)/COUNT(DISTINCT r.game_id), 1) AS Media
-             FROM results r JOIN players p ON p.id=r.player_id JOIN games g ON g.id=r.game_id
-             WHERE g.finished=1 GROUP BY p.id ORDER BY Puntos DESC""")
+    g = st.session_state.get("g")
+    if g:
+        st.subheader("Clasificación de la partida")
+        scoreboard(g)
+        st.subheader("Rondas jugadas")
+        table("""SELECT r.round_no AS Ronda, r.kind AS Prueba,
+                 COALESCE(MAX(CASE WHEN r.points > 0 THEN p.name END), '—') AS Ganó,
+                 MAX(r.points) AS Puntos, MAX(r.detail) AS Detalle
+                 FROM results r JOIN players p ON p.id = r.player_id
+                 WHERE r.game_id = ? GROUP BY r.round_no ORDER BY r.round_no""", g["game_id"])
+    else:
+        st.info("No hay partida en curso.")
+
+
+def diccionario():
     st.subheader("Palabras dadas por buenas")
     st.caption("Aceptadas a mano porque el diccionario no las tenía. Cópialas a palabras_extra.txt y ejecuta crear_diccionario.py.")
     table("SELECT word AS Palabra, added AS Fecha FROM aceptadas ORDER BY added DESC")
-    st.subheader("Últimas pruebas")
-    table("""SELECT r.game_id AS Partida, r.round_no AS Ronda, r.kind AS Prueba, p.name AS Jugador,
-             r.points AS Puntos, r.claim AS Declarado, r.detail AS Detalle
-             FROM results r JOIN players p ON p.id=r.player_id ORDER BY r.rowid DESC LIMIT 100""")
 
 
 st.title("🔤 Cifras y Letras")
-tab_play, tab_stats = st.tabs(["Jugar", "Clasificación e historial"])
+tab_play, tab_stats, tab_dict = st.tabs(["Juego", "Clasificación - Ronda a Ronda", "Diccionario"])
 with tab_play:
     if "g" in st.session_state:
         main, side = st.columns([3, 1])
@@ -318,3 +342,5 @@ with tab_play:
 - Cada ronda se comprueba la palabra o el cálculo del que más se ha acercado. Si falla, pasa al siguiente.""")
 with tab_stats:
     stats()
+with tab_dict:
+    diccionario()

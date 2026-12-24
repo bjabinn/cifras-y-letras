@@ -90,17 +90,6 @@ def check_expr(expr, tiles):
     return True, value
 
 
-def pick_claimer(order, claims, key):
-    """Entre quienes han declarado algo (>0) gana la mejor clave; el empate lo resuelve el orden (derecha del animador)."""
-    cands = [p for p in order if claims.get(p, 0) > 0]
-    return min(cands, key=lambda p: (key(claims[p]), order.index(p))) if cands else None
-
-
-def award(players, claimer, pts, valid):
-    """Solución correcta: puntos al jugador. Incorrecta: puntos para cada uno de los demás."""
-    return {p: pts for p in players if (p == claimer) == valid and claimer is not None}
-
-
 if __name__ == "__main__":  # autocomprobación: python game.py
     assert norm("canción") == "CANCION" and norm("año") == "AÑO"
     assert check_word("mermelada", "MERMELADA")[0] and not check_word("mermeladas", "MERMELADA")[0]
@@ -110,11 +99,6 @@ if __name__ == "__main__":  # autocomprobación: python game.py
     assert not check_expr("10 x 10", [10, 5, 6, 1, 25, 3])[0]
     assert not check_expr("5 - 10", [10, 5])[0] and not check_expr("5 / 2", [5, 2])[0]
     assert not check_expr("__import__('os')", [1])[0]
-    order = ["B", "C", "A"]  # A es el animador; B está a su derecha
-    assert pick_claimer(order, {"A": 7, "B": 7, "C": 5}, lambda n: -n) == "B"
-    assert pick_claimer(order, {}, lambda n: -n) is None
-    assert award(["A", "B", "C"], "B", 6, True) == {"B": 6}
-    assert award(["A", "B", "C"], "B", 6, False) == {"A": 6, "C": 6}
     assert best_words("MERMELADA", {"MERMELADA", "MAR", "ZZZ", "LADRAR"}, 2) == ["MERMELADA", "MAR"]
     sets = load_sets()
     assert len(sets) == 1000 and all(check_expr(x["solution"], x["tiles"]) == (True, x["target"]) and 101 <= x["target"] <= 999 for x in sets)

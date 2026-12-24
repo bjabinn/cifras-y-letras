@@ -70,7 +70,7 @@ setTimeout(()=>{{document.getElementById('r').textContent='{name}'}},4800);</scr
 
 # ---------- partida ----------
 def new_round(g, kind):
-    g.update(kind=kind, phase="pick" if kind == "letras" else "think", letters=[], claims={}, claimer=None)
+    g.update(kind=kind, phase="pick" if kind == "letras" else "think", letters=[], claims={}, failed=[])
     if kind == "cifras":
         if g["young"]:
             g["tiles"], g["target"], g["dice"] = game.deal_numbers_young()
@@ -88,8 +88,8 @@ def order(g):
     return [g["players"][(g["anim"] + 1 + i) % n] for i in range(n)]
 
 
-def resolve(g, claimer, pts, valid, msg):
-    gained = game.award(g["players"], claimer, pts, valid)
+def resolve(g, claimer, pts, msg):
+    gained = {claimer: pts} if claimer else {}
     for p in g["players"]:
         g["scores"][p] += gained.get(p, 0)
         q("INSERT INTO results VALUES(?,?,?,?,?,?,?)", g["game_id"], g["r"] + 1, g["kind"], g["ids"][p],
@@ -153,47 +153,42 @@ def play(g):
             secs = SECS
         timer(secs)
         if st.button("Se acabó el tiempo →"):
-            g["phase"] = "declare"
+            g["phase"] = "claim"
             st.rerun()
 
-    elif g["phase"] == "declare":
-        st.subheader(" ".join(g["letters"]) if kind == "letras" else f"{g['target']}  ←  {g['tiles']}")
-        with st.form("declare"):
-            st.write("Cada jugador dice " + ("cuántas letras ha conseguido." if kind == "letras"
-                                             else "el resultado que ha conseguido (0 = ninguno)."))
-            claims = {p: st.number_input(p, 0, 9 if kind == "letras" else 9999, key=f"c{p}") for p in g["players"]}
-            if st.form_submit_button("Comprobar"):
-                g["claims"] = claims
-                key = (lambda c: -c) if kind == "letras" else (lambda c: abs(c - g["target"]))
-                g["claimer"] = game.pick_claimer(ordr, claims, key)
-                if g["claimer"] is None:
-                    resolve(g, None, 0, False, "Nadie ha conseguido nada.")
-                else:
-                    g["phase"] = "claim"
-                st.rerun()
-
     elif g["phase"] == "claim":
-        c = g["claimer"]
+        cands = [p for p in ordr if p not in g["failed"]]
         st.subheader(" ".join(g["letters"]) if kind == "letras" else f"{g['target']}  ←  {g['tiles']}")
+        if g.get("error"):
+            st.warning(g.pop("error"))
+        if not cands:
+            resolve(g, None, 0, "Nadie ha conseguido una solución válida.")
+            st.rerun()
         with st.form("claim"):
+            who = st.selectbox("¿Quién se ha acercado más?", cands)
+            ans = st.text_input("Su palabra:" if kind == "letras" else "Sus cálculos (p. ej. 10x25+6):")
+            ok_btn = st.form_submit_button("Verificar")
+            none_btn = st.form_submit_button("Nadie ha conseguido nada")
+        if none_btn:
+            resolve(g, None, 0, "Nadie ha conseguido nada.")
+            st.rerun()
+        if ok_btn:
             if kind == "letras":
-                ans = st.text_input(f"{c} dice {g['claims'][c]} letras. Su palabra:")
+                ok, info = game.check_word(ans, g["letters"], DICT)
+                value = len(game.norm(ans.strip()))
+                pts = value
             else:
-                ans = st.text_input(f"{c} dice {g['claims'][c]}. Sus cálculos (p. ej. 10x25+6):")
-            if st.form_submit_button("Verificar"):
-                claim = g["claims"][c]
-                if kind == "letras":
-                    ok, info = game.check_word(ans, g["letters"], DICT)
-                    if ok and len(game.norm(ans.strip())) != claim:
-                        ok, info = False, f"{c} dijo {claim} letras y la palabra no las tiene."
-                    pts = claim
-                else:
-                    ok, info = game.check_expr(ans, g["tiles"])
-                    if ok and info != claim:
-                        ok, info = False, f"El cálculo da {info}, no {claim}."
-                    pts = 6 if claim == g["target"] else 3
-                resolve(g, c, pts, ok, f"✅ {c}: {ans.strip()} → {pts} puntos" if ok else f"❌ {c}: {info}")
-                st.rerun()
+                ok, info = game.check_expr(ans, g["tiles"])
+                value = info
+                pts = 6 if ok and value == g["target"] else 3
+            if ok:
+                g["claims"][who] = value
+                tried = f" (antes fallaron: {', '.join(g['failed'])})" if g["failed"] else ""
+                resolve(g, who, pts, f"✅ {who}: {ans.strip()} → {pts} puntos{tried}")
+            else:
+                g["failed"].append(who)
+                g["error"] = f"❌ {who}: {info} Probad con el siguiente mejor."
+            st.rerun()
 
     elif g["phase"] == "result":
         st.info(g["msg"])

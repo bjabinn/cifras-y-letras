@@ -11,7 +11,7 @@ HERE = Path(__file__).parent
 DICT = st.cache_resource(game.load_dictionary)(HERE / "palabras.txt")  # una palabra por línea; sin archivo, solo se comprueban las letras
 SETS = game.load_sets()
 MAX_NAME = 16  # que quepa en el marcador
-SECS = 60  # el manual no fija el tiempo del reloj de arena; en modo jóvenes, el doble en letras
+DEFAULT_SECS = 60  # el manual no fija el tiempo del reloj de arena; en modo jóvenes, el doble en letras
 KIND_NAME = {"letras": "La palabra más larga", "cifras": "La cifra exacta"}
 
 st.set_page_config(page_title="Cifras y Letras", page_icon="🔤", layout="wide")
@@ -164,14 +164,14 @@ def clear_history():
         q(f"DELETE FROM {t}")
 
 
-def start(names, total, young):
+def start(names, total, young, secs):
     clear_history()
     for n in names:  # el nombre sirve de clave para acumular el histórico entre partidas
         q("INSERT OR IGNORE INTO players(name) VALUES(?)", n)
     ids = {n: q("SELECT id FROM players WHERE name=?", n).fetchone()[0] for n in names}
     gid = q("INSERT INTO games(young) VALUES(?)", int(young)).lastrowid
     g = st.session_state.g = dict(players=names, ids=ids, game_id=gid, young=young, anim=0, r=0,
-                                  total=total, used=[], scores={n: 0 for n in names},
+                                  total=total, secs=secs, used=[], scores={n: 0 for n in names},
                                   phase="spin", kind=None, spin=None)
 
 
@@ -246,12 +246,12 @@ def play(g):
         elif g["phase"] == "think":
             if kind == "letras":
                 st.write(f"Forma la palabra más larga ({n_letters} letras como máximo).")
-                secs = SECS * (2 if g["young"] else 1)
+                secs = g["secs"] * (2 if g["young"] else 1)
             else:
                 u, d, h = g["dice"]
                 st.caption(f"Dados: rojo (unidades) {u}, verde (decenas) {d}, azul (centenas) {h}")
                 st.write("Suma, resta, multiplica y divide. Cada ficha, una vez como mucho.")
-                secs = SECS
+                secs = g["secs"]
             timer(secs)
             if st.button("Se acabó el tiempo →", type="primary"):
                 g["phase"] = "claim"
@@ -349,10 +349,12 @@ def setup():
         if st.button("Quitar al último"):
             roster.pop()
             st.rerun()
-    total = st.number_input("Rondas (la ruleta decide si cada una es de letras o de cifras)", 5, 9, 5)
+    c_total, c_secs = st.columns(2)
+    total = c_total.number_input("Rondas (las reparte la ruleta)", 5, 9, 5)
+    secs = c_secs.number_input("Tiempo por ronda (segundos)", 15, 300, DEFAULT_SECS, step=15)
     young = st.checkbox("Modo jóvenes (7 letras, doble tiempo, 4 fichas, sin centenas)")
     if st.button("Empezar partida", disabled=len(roster) < 2):
-        start(list(roster), total, young)
+        start(list(roster), total, young, int(secs))
         st.rerun()
 
 

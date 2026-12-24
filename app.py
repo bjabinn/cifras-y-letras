@@ -1,0 +1,240 @@
+import random
+import sqlite3
+from pathlib import Path
+
+import streamlit as st
+
+import game
+
+HERE = Path(__file__).parent
+DICT = st.cache_resource(game.load_dictionary)(HERE / "palabras.txt")  # una palabra por línea; sin archivo, solo se comprueban las letras
+SETS = game.load_sets()
+SECS = 60  # el manual no fija el tiempo del reloj de arena; en modo jóvenes, el doble en letras
+KIND_NAME = {"letras": "La palabra más larga", "cifras": "La cifra exacta"}
+
+st.set_page_config(page_title="Cifras y Letras", page_icon="🔤")
+
+
+@st.cache_resource
+def db():
+    c = sqlite3.connect(HERE / "cifras.db", check_same_thread=False)
+    c.executescript("""
+        CREATE TABLE IF NOT EXISTS players(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL);
+        CREATE TABLE IF NOT EXISTS games(id INTEGER PRIMARY KEY, started TEXT DEFAULT CURRENT_TIMESTAMP,
+                                         finished INTEGER DEFAULT 0, young INTEGER);
+        CREATE TABLE IF NOT EXISTS results(game_id INTEGER, round_no INTEGER, kind TEXT, player_id INTEGER,
+                                           points INTEGER, claim INTEGER, detail TEXT);
+    """)
+    return c
+
+
+def q(sql, *args):
+    cur = db().execute(sql, args)
+    db().commit()
+    return cur
+
+
+def rules_letras():
+    st.info("""**Palabras permitidas:** nombres comunes, adjetivos y adverbios (también en femenino y plural: *casas*, *rápida*), \
+preposiciones, conjunciones, pronombres y artículos, y verbos en **infinitivo** (*comer*) o **participio** (*comido*, *amada*).  
+**No valen:** nombres propios (*Madrid*), abreviaturas, verbos conjugados (*comió*, *hablo*) ni palabras inventadas.  
+**Las palabras se forman con las letras elegidas y no se pueden repetir.** Las tildes no importan; la Ñ sí cuenta.""")
+
+
+def timer(secs):
+    st.iframe(f"""<div id=t style="font:700 56px sans-serif;text-align:center"></div><script>
+    let s={secs};const e=document.getElementById('t');
+    const f=()=>{{e.textContent=s>0?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'¡Tiempo!';
+    e.style.color=s>0?'#222':'#c00';if(s-->0)setTimeout(f,1000)}};f();</script>""", height=90)
+
+
+# ---------- partida ----------
+def new_round(g):
+    kind = g["rounds"][g["r"]]
+    g.update(kind=kind, phase="pick" if kind == "letras" else "think", letters=[], claims={}, claimer=None)
+    if kind == "cifras":
+        if g["young"]:
+            g["tiles"], g["target"], g["dice"] = game.deal_numbers_young()
+            g["solution"] = None
+        else:  # del banco, sin repetir dentro de la partida
+            left = [i for i in range(len(SETS)) if i not in g["used"]] or list(range(len(SETS)))
+            g["used"].append(i := random.choice(left))
+            g["tiles"], g["target"], g["solution"] = SETS[i]["tiles"], SETS[i]["target"], SETS[i]["solution"]
+            d = g["target"]
+            g["dice"] = (d % 10, d // 10 % 10, d // 100)
+
+
+def order(g):
+    n = len(g["players"])
+    return [g["players"][(g["anim"] + 1 + i) % n] for i in range(n)]
+
+
+def resolve(g, claimer, pts, valid, msg):
+    gained = game.award(g["players"], claimer, pts, valid)
+    for p in g["players"]:
+        g["scores"][p] += gained.get(p, 0)
+        q("INSERT INTO results VALUES(?,?,?,?,?,?,?)", g["game_id"], g["r"] + 1, g["kind"], g["ids"][p],
+          gained.get(p, 0), g["claims"].get(p), msg if p == claimer else None)
+    g["gained"], g["msg"], g["phase"] = gained, msg, "result"
+    g["anim"] = g["players"].index(claimer) if claimer else (g["anim"] + 1) % len(g["players"])
+
+
+def start(names, series, young):
+    ids = {n: q("SELECT id FROM players WHERE name=?", n).fetchone()[0] for n in names}
+    gid = q("INSERT INTO games(young) VALUES(?)", int(young)).lastrowid
+    g = st.session_state.g = dict(players=names, ids=ids, game_id=gid, young=young, anim=0, r=0,
+                                  rounds=["letras", "cifras", "letras"] * series, used=[],
+                                  scores={n: 0 for n in names})
+    new_round(g)
+
+
+def scoreboard(g):
+    st.dataframe({"Jugador": list(g["scores"]), "Puntos": list(g["scores"].values())}, hide_index=True)
+
+
+def play(g):
+    n_letters = 7 if g["young"] else 9
+    ordr, kind = order(g), g["kind"]
+    st.caption(f"Ronda {g['r'] + 1} de {len(g['rounds'])} · {KIND_NAME[kind]} · animador: **{g['players'][g['anim']]}**")
+
+    if kind == "letras" and g["phase"] in ("pick", "think"):
+        rules_letras()
+
+    if g["phase"] == "pick":
+        st.subheader(" ".join(g["letters"]) or "—")
+        who = ordr[len(g["letters"]) % len(ordr)]
+        st.write(f"**{who}**, elige:")
+        for kind_, label in (("C", "Consonante"), ("V", "Vocal")):
+            if st.button(label, key=f"{kind_}{len(g['letters'])}"):
+                g["letters"].append(game.draw_letter(kind_))
+                if len(g["letters"]) == n_letters:
+                    g["phase"] = "think"
+                st.rerun()
+
+    elif g["phase"] == "think":
+        if kind == "letras":
+            st.subheader(" ".join(g["letters"]))
+            st.write(f"Forma la palabra más larga ({n_letters} letras como máximo).")
+            secs = SECS * (2 if g["young"] else 1)
+        else:
+            st.subheader("  ·  ".join(map(str, g["tiles"])))
+            u, d, h = g["dice"]
+            st.metric("Cifra exacta", g["target"], help=f"Dados: rojo (unidades) {u}, verde (decenas) {d}, azul (centenas) {h}")
+            st.write("Suma, resta, multiplica y divide. Cada ficha, una vez como mucho.")
+            secs = SECS
+        timer(secs)
+        if st.button("Se acabó el tiempo →"):
+            g["phase"] = "declare"
+            st.rerun()
+
+    elif g["phase"] == "declare":
+        st.subheader(" ".join(g["letters"]) if kind == "letras" else f"{g['target']}  ←  {g['tiles']}")
+        with st.form("declare"):
+            st.write("Cada jugador dice " + ("cuántas letras ha conseguido." if kind == "letras"
+                                             else "el resultado que ha conseguido (0 = ninguno)."))
+            claims = {p: st.number_input(p, 0, 9 if kind == "letras" else 9999, key=f"c{p}") for p in g["players"]}
+            if st.form_submit_button("Comprobar"):
+                g["claims"] = claims
+                key = (lambda c: -c) if kind == "letras" else (lambda c: abs(c - g["target"]))
+                g["claimer"] = game.pick_claimer(ordr, claims, key)
+                if g["claimer"] is None:
+                    resolve(g, None, 0, False, "Nadie ha conseguido nada.")
+                else:
+                    g["phase"] = "claim"
+                st.rerun()
+
+    elif g["phase"] == "claim":
+        c = g["claimer"]
+        st.subheader(" ".join(g["letters"]) if kind == "letras" else f"{g['target']}  ←  {g['tiles']}")
+        with st.form("claim"):
+            if kind == "letras":
+                ans = st.text_input(f"{c} dice {g['claims'][c]} letras. Su palabra:")
+            else:
+                ans = st.text_input(f"{c} dice {g['claims'][c]}. Sus cálculos (p. ej. 10x25+6):")
+            if st.form_submit_button("Verificar"):
+                claim = g["claims"][c]
+                if kind == "letras":
+                    ok, info = game.check_word(ans, g["letters"], DICT)
+                    if ok and len(game.norm(ans.strip())) != claim:
+                        ok, info = False, f"{c} dijo {claim} letras y la palabra no las tiene."
+                    pts = claim
+                else:
+                    ok, info = game.check_expr(ans, g["tiles"])
+                    if ok and info != claim:
+                        ok, info = False, f"El cálculo da {info}, no {claim}."
+                    pts = 6 if claim == g["target"] else 3
+                resolve(g, c, pts, ok, f"✅ {c}: {ans.strip()} → {pts} puntos" if ok else f"❌ {c}: {info}")
+                st.rerun()
+
+    elif g["phase"] == "result":
+        st.info(g["msg"])
+        if g["gained"]:
+            st.write("Puntos de la ronda: " + ", ".join(f"{p} +{v}" for p, v in g["gained"].items()))
+        if g["kind"] == "letras" and DICT:
+            st.write("Mejores palabras posibles: " + ", ".join(game.best_words(g["letters"], DICT)))
+        if g["kind"] == "cifras" and g["solution"]:
+            st.write(f"Solución posible: `{g['solution']} = {g['target']}`")
+        scoreboard(g)
+        last = g["r"] + 1 == len(g["rounds"])
+        if st.button("Ver resultado final" if last else "Siguiente ronda →"):
+            if last:
+                g["phase"] = "final"
+                q("UPDATE games SET finished=1 WHERE id=?", g["game_id"])
+            else:
+                g["r"] += 1
+                new_round(g)
+            st.rerun()
+
+    elif g["phase"] == "final":
+        top = max(g["scores"].values())
+        st.success("🏆 Ganador/es: " + ", ".join(p for p, s in g["scores"].items() if s == top))
+        scoreboard(g)
+        if st.button("Nueva partida"):
+            del st.session_state["g"]
+            st.rerun()
+
+
+def setup():
+    with st.form("nuevo", clear_on_submit=True):
+        name = st.text_input("Registrar jugador")
+        if st.form_submit_button("Añadir") and name.strip():
+            try:
+                q("INSERT INTO players(name) VALUES(?)", name.strip())
+            except sqlite3.IntegrityError:
+                st.warning("Ese jugador ya existe.")
+    names = [r[0] for r in q("SELECT name FROM players ORDER BY name")]
+    sel = st.multiselect("Jugadores (en orden de mesa)", names, max_selections=6)
+    series = st.number_input("Series (cada una: letras, cifras, letras)", 1, 5, 1)
+    young = st.checkbox("Modo jóvenes (7 letras, doble tiempo, 4 fichas, sin centenas)")
+    if st.button("Empezar partida", disabled=len(sel) < 2):
+        start(sel, series, young)
+        st.rerun()
+
+
+def table(sql):
+    cur = q(sql)
+    cols = [d[0] for d in cur.description]
+    st.dataframe([dict(zip(cols, r)) for r in cur.fetchall()], hide_index=True)
+
+
+def stats():
+    st.subheader("Clasificación")
+    table("""SELECT p.name AS Jugador, COUNT(DISTINCT r.game_id) AS Partidas, SUM(r.points) AS Puntos,
+             ROUND(1.0*SUM(r.points)/COUNT(DISTINCT r.game_id), 1) AS Media
+             FROM results r JOIN players p ON p.id=r.player_id JOIN games g ON g.id=r.game_id
+             WHERE g.finished=1 GROUP BY p.id ORDER BY Puntos DESC""")
+    st.subheader("Últimas pruebas")
+    table("""SELECT r.game_id AS Partida, r.round_no AS Ronda, r.kind AS Prueba, p.name AS Jugador,
+             r.points AS Puntos, r.claim AS Declarado, r.detail AS Detalle
+             FROM results r JOIN players p ON p.id=r.player_id ORDER BY r.rowid DESC LIMIT 100""")
+
+
+st.title("🔤 Cifras y Letras")
+tab_play, tab_stats = st.tabs(["Jugar", "Clasificación e historial"])
+with tab_play:
+    if "g" in st.session_state:
+        play(st.session_state.g)
+    else:
+        setup()
+with tab_stats:
+    stats()
